@@ -1,11 +1,18 @@
 import hashlib
 import json
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
 from datacenter.filings import dividends, page_set
 from datacenter.model import Window, Invalid, asof, floor, projection
+from datacenter.replay import synthetic_batch
+
+
+def project_fixture(kind, frame):
+    with patch("datacenter.replay._fixture", return_value=frame):
+        return projection(kind, synthetic_batch(kind), Window(mode="SYNTHETIC"))
 
 
 def page(rows, *, count=None, number=1, pages=1, report="RPT_SHAREBONUS_DET"):
@@ -82,11 +89,11 @@ class Pages(unittest.TestCase):
     def test_two_periods_cannot_be_silently_collapsed(self):
         frame = dividends(Fixture())
         with self.assertRaisesRegex(Invalid, "DUPLICATE"):
-            projection("dividends", pd.concat([frame, frame]), Fixture.window)
+            project_fixture("dividends", pd.concat([frame, frame]))
 
     def test_complex_event_not_projected(self):
         with self.assertRaisesRegex(Invalid, "UNRESOLVED_EVENT"):
-            projection("dividends", dividends(Fixture()), Fixture.window)
+            project_fixture("dividends", dividends(Fixture()))
 
 
 def filing(version="v1", period="2020-12-31", known="2022-05-01", value=1.):
@@ -101,7 +108,7 @@ def filing(version="v1", period="2020-12-31", known="2022-05-01", value=1.):
 class PointInTime(unittest.TestCase):
     def test_unverified_projection(self):
         with self.assertRaisesRegex(Invalid, "UNVERIFIED_PIT"):
-            projection("annual", pd.DataFrame([filing() | {"pit_risk": True}]), Window())
+            project_fixture("annual", pd.DataFrame([filing() | {"pit_risk": True}]))
 
     def test_preserve_periods_for_trailing_flows(self):
         x = pd.DataFrame([filing(), filing("new", period="2021-12-31", known="2023-05-01")])
@@ -154,8 +161,8 @@ class PointInTime(unittest.TestCase):
 
     def test_annual_floor(self):
         with self.assertRaisesRegex(Invalid, "EMBARGO"):
-            projection("annual", pd.DataFrame([filing(known="2021-05-01")]), Window())
+            project_fixture("annual", pd.DataFrame([filing(known="2021-05-01") | {"pit_risk": False}]))
 
     def test_quarter_missing_shares(self):
         with self.assertRaisesRegex(Invalid, "INCOMPLETE"):
-            projection("quarters", pd.DataFrame([filing() | {"report_shares": None}]), Window())
+            project_fixture("quarters", pd.DataFrame([filing() | {"report_shares": None, "pit_risk": False}]))

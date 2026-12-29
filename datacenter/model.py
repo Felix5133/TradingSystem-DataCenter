@@ -100,6 +100,75 @@ COLUMNS = {
     "dividends": "code ex_date div_per_share",
 }
 
+PIT_TABLES = {"shares", "annual", "quarters", "industries", "dividends"}
+
+
+@dataclass(frozen=True)
+class Batch:
+    frame: pd.DataFrame
+    trace: dict
+
+
+def _frame_digest(frame):
+    schema = [(key, str(dtype)) for key, dtype in frame.dtypes.items()]
+    rows = pd.util.hash_pandas_object(frame, index=True)
+    return fingerprint([schema, sha256(rows.to_numpy().tobytes()).hexdigest()])
+
+
+# The registration belongs to the exact live frame, never to copyable pandas attrs.
+_issued = {}
+
+
+def _original(kind, source, window):
+    frame = source.frame if type(source) is Batch else source
+    require(type(frame) is pd.DataFrame and type(window) is Window, "SOURCE")
+    mode = frame.attrs.get("mode")
+    require(type(mode) is str and mode == window.mode, "MODE")
+    record = _issued.get(id(frame))
+    require(record is not None and record[0]() is frame, "UNTRUSTED_SOURCE")
+    _, owner, trace, trace_digest, frame_digest = record
+    require(source is frame or owner() is source, "UNTRUSTED_BATCH")
+    try:
+        unchanged = fingerprint(trace) == trace_digest
+    except (ValueError, TypeError) as exc:
+        raise Invalid("TRACE_DRIFT") from exc
+    require(unchanged, "TRACE_DRIFT")
+    request = trace["request"]
+    require(request["mode"] == mode and frame.attrs.get("delivery") is False, "MODE")
+    require(request["kind"] == kind and request["start"] == window.start
+            and request["end"] == window.end, "REQUEST")
+    require(frame.columns.is_unique, "COLUMNS")
+    require(set(COLUMNS[kind].split()) <= set(frame), "COLUMNS")
+    if kind == "dividends":
+        validate_keys(frame, ["code", "ex_date"], window, "ex_date")
+        _explicit_false(frame, "needs_review", "UNRESOLVED_EVENT")
+    if kind in PIT_TABLES or "pit_risk" in frame:
+        _explicit_false(frame, "pit_risk", "UNVERIFIED_PIT")
+    require(_frame_digest(frame) == frame_digest, "FRAME_DRIFT")
+    if kind in PIT_TABLES:
+        _version_evidence(frame, kind)
+    return frame
+
+
+def _explicit_false(frame, name, error):
+    require(name in frame, error)
+    flags = frame[name]
+    require(flags.dtype in (np.dtype(bool), pd.BooleanDtype()) and
+            not flags.isna().any() and flags.eq(False).all(), error)
+
+
+def _version_evidence(frame, kind):
+    require({"revision_id", "verified_at", "available_date"} <= set(frame), "PIT_EVIDENCE")
+    require(frame.revision_id.map(lambda value: isinstance(value, str) and bool(value.strip())).all(),
+            "PIT_EVIDENCE")
+    stamp = frame.verified_at
+    require(isinstance(stamp.dtype, pd.DatetimeTZDtype) and stamp.notna().all(),
+            "PIT_EVIDENCE")
+    proof_day = stamp.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None).dt.normalize()
+    require((proof_day <= frame.available_date).all(), "PIT_EVIDENCE")
+    if kind == "dividends":
+        require((frame.available_date <= frame.ex_date).all(), "PIT_EVIDENCE")
+
 
 def floor(period, kind):
     require(period.dt.is_quarter_end.all(), "PERIOD")
@@ -142,33 +211,33 @@ def asof(frame, kind, decision, *, per_period=False):
     return x.sort_values(["code", period, "available_date"]).drop_duplicates(keys, keep="last")
 
 
+def validate_benchmark(frame, window):
+    require(frame.date.is_monotonic_increasing, "INDEX_ORDER")
+    validate_keys(frame, ["date"], window, "date")
+    require(np.isfinite(frame.close).all() and (frame.close > 0).all(), "PRICE")
+
+
 def projection(kind, frame, window):
     """Compatibility view only. Never creates delivery files or authorizes use."""
     require(kind in COLUMNS, "KIND")
-    require(frame.attrs.get("mode", window.mode) == window.mode, "MODE")
+    frame = _original(kind, frame, window)
     names = COLUMNS[kind].split()
-    require(set(names) <= set(frame), "COLUMNS")
     x = frame[names].copy()
     if kind != "bars":
         require(not x.isna().any().any(), "INCOMPLETE")
-    if kind in ("bars", "benchmark"):
-        if kind == "benchmark":
-            require(x.date.is_monotonic_increasing, "INDEX_ORDER")
-        validate_keys(x, ["date", "code"] if kind == "bars" else ["date"], window, "date")
-        active = x
-        if kind == "bars":
-            require(all(x[k].dtype == bool for k in ["tradable", "st", "delisted"]), "FLAG")
-            active = x[x.tradable]
-            require(not active.isna().any().any(), "INCOMPLETE")
-            require(not active.delisted.any(), "DELISTED")
-            require(active.open.between(active.low, active.high).all()
-                    and active.close.between(active.low, active.high).all(), "OHLC")
-        prices = active[names[2:9] if kind == "bars" else ["close"]]
+    if kind == "benchmark":
+        validate_benchmark(x, window)
+    elif kind == "bars":
+        validate_keys(x, ["date", "code"], window, "date")
+        require(all(x[k].dtype == bool for k in ["tradable", "st", "delisted"]), "FLAG")
+        active = x[x.tradable]
+        require(not active.isna().any().any(), "INCOMPLETE")
+        require(not active.delisted.any(), "DELISTED")
+        require(active.open.between(active.low, active.high).all()
+                and active.close.between(active.low, active.high).all(), "OHLC")
+        prices = active[names[2:9]]
         require(np.isfinite(prices).all().all() and (prices > 0).all().all(), "PRICE")
     elif kind == "dividends":
-        validate_keys(x, ["code", "ex_date"], window, "ex_date")
-        if "needs_review" in frame:
-            require(not frame.needs_review.any(), "UNRESOLVED_EVENT")
         require(np.isfinite(x.div_per_share).all() and x.div_per_share.ge(0).all(), "DIVIDEND")
     else:
         key = names[1]
@@ -182,7 +251,5 @@ def projection(kind, frame, window):
             require((x.available_date >= floor(x.report_date, kind)).all(), "EMBARGO")
             if kind == "quarters":
                 require(x.report_shares.gt(0).all(), "SHARES")
-    if "pit_risk" in frame:
-        require(frame.pit_risk.eq(False).fillna(False).all(), "UNVERIFIED_PIT")
     x.attrs = {"mode": window.mode, "delivery": False}
     return x

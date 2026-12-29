@@ -4,32 +4,16 @@ from datetime import datetime, timezone
 import json
 import sys
 
-import pandas as pd
-
 from .archive import Archive
 from .audit import replay
 from .governance import verify
-from .model import Invalid, Window, fingerprint, projection
-from .replay import ADAPTERS, read
+from .model import COLUMNS, Invalid, Window, fingerprint, projection
+from .replay import ADAPTERS, read, synthetic_batch
 
 
 def synthetic():
     w = Window(mode="SYNTHETIC")
-    date = pd.Timestamp("2024-03-01")
-    code = "000001"
-    report = dict(code=code, available_date=date, report_date=pd.Timestamp("2021-12-31"),
-                  bps=1., profit=200., ocfps=0.25)
-    rows = {
-        "bars": dict(date=date, code=code, open=10., high=12., low=9., close=11.,
-                     amount=10000., factor=1., pre_close=10., st=False, tradable=True, delisted=False),
-        "benchmark": dict(date=date, close=100.),
-        "annual": dict(**report, roe=8., eps=.5),
-        "quarters": dict(**report, report_shares=1000),
-        "industries": dict(code=code, available_date=date, industry="synthetic"),
-        "shares": dict(code=code, available_date=date, end_date=date, shares=1000),
-        "dividends": dict(code=code, ex_date=date, div_per_share=.1),
-    }
-    tables = {kind: list(projection(kind, pd.DataFrame([row]), w)) for kind, row in rows.items()}
+    tables = {kind: list(projection(kind, synthetic_batch(kind), w)) for kind in COLUMNS}
     return dict(mode=w.mode, tables=tables, delivery=False)
 
 
@@ -46,7 +30,7 @@ def summary(kind, window):
         trace = store.trace(kind)
     else:
         batch = read(kind, window)
-        frame, trace = batch.frame, batch.trace
+        frame, trace = batch.frame, batch.trace.copy()
         counts = dict(rows=len(frame))
         if "pit_risk" in frame:
             counts["pit_risk"] = int(frame.pit_risk.sum())

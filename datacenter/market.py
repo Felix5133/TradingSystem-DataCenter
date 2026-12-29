@@ -7,13 +7,13 @@ import numpy as np
 import pandas as pd
 
 from .archive import decode
-from .model import money, projection, require, validate_keys
+from .model import money, require, validate_benchmark, validate_keys
 
 
 def benchmark(store):
     x = store.table("index/000300.parquet")
-    require(x.date.is_monotonic_increasing, "INDEX_ORDER")
-    return projection("benchmark", x, store.window)
+    validate_benchmark(x, store.window)
+    return x[["date", "close"]].copy()
 
 
 def calendar(store):

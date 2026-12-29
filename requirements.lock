@@ -1,8 +1,15 @@
-# CPython 3.10.4, Windows x64
-numpy==2.0.2
-pandas==2.2.3
-pyarrow==24.0.0
-python-dateutil==2.9.0.post0
-six==1.17.0
-pytz==2024.2
-tzdata==2026.2
+# CPython 3.10.4, Windows x64. Wheels only.
+# numpy-2.0.2-cp310-cp310-win_amd64.whl
+numpy==2.0.2 --hash=sha256:c7b0be4ef08607dd04da4092faee0b86607f111d5ae68036f16cc787e250a131
+# pandas-2.2.3-cp310-cp310-win_amd64.whl
+pandas==2.2.3 --hash=sha256:56534ce0746a58afaf7942ba4863e0ef81c9c50d3f0ae93e9497d6a41a057645
+# pyarrow-24.0.0-cp310-cp310-win_amd64.whl
+pyarrow==24.0.0 --hash=sha256:c42ab9439498270139cc63e18847a02afe5c8b3ed9c931266533cfe378bd3591
+# python_dateutil-2.9.0.post0-py2.py3-none-any.whl
+python-dateutil==2.9.0.post0 --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
+# six-1.17.0-py2.py3-none-any.whl
+six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+# pytz-2024.2-py2.py3-none-any.whl
+pytz==2024.2 --hash=sha256:31c7c1817eb7fae7ca4b8c7ee50c72f93aa2dd863de768e1ef4245d426aa0725
+# tzdata-2026.2-py2.py3-none-any.whl
+tzdata==2026.2 --hash=sha256:bbe9af844f658da81a5f95019480da3a89415801f6cc966806612cc7169bffe7

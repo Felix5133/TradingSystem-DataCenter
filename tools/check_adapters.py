@@ -2,11 +2,64 @@
 import unittest
 from unittest.mock import patch
 
+import pandas as pd
+
 from datacenter.model import Invalid, Window, asof, projection
-from datacenter.replay import read
+from datacenter.replay import read, synthetic_batch
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_history_pit_cannot_be_removed_or_overridden(self):
+        window = Window("2024-06-01", "2024-06-30")
+        batch = read("industries", window)
+        self.assertGreater(len(batch.frame), 0)
+        with self.assertRaisesRegex(Invalid, "UNVERIFIED_PIT"):
+            projection("industries", batch, window)
+        batch.frame.drop(columns="pit_risk", inplace=True)
+        with self.assertRaisesRegex(Invalid, "UNVERIFIED_PIT"):
+            projection("industries", batch.frame, window)
+        batch.frame["pit_risk"] = False
+        with self.assertRaisesRegex(Invalid, "FRAME_DRIFT"):
+            projection("industries", batch, window)
+
+    def test_history_unresolved_event(self):
+        window = Window("2025-07-29", "2025-07-29")
+        batch = read("dividends", window)
+        self.assertTrue(batch.frame.code.eq("002594").any())
+        for missing in (False, True):
+            if missing:
+                batch.frame.drop(columns="needs_review", inplace=True)
+            else:
+                batch.frame["needs_review"] = pd.array([pd.NA] * len(batch.frame), dtype="boolean")
+            with self.assertRaisesRegex(Invalid, "UNRESOLVED_EVENT"):
+                projection("dividends", batch, window)
+
+    def test_history_source_evidence(self):
+        window = Window("2024-06-03", "2024-06-28")
+        batch = read("benchmark", window)
+        self.assertEqual(len(projection("benchmark", batch, window)), len(batch.frame))
+        mixed = pd.concat([batch.frame, synthetic_batch("benchmark").frame])
+        mixed.attrs.update(batch.frame.attrs)
+        with self.assertRaisesRegex(Invalid, "UNTRUSTED_SOURCE"):
+            projection("benchmark", mixed, window)
+        batch.trace["inputs"].clear()
+        with self.assertRaisesRegex(Invalid, "TRACE_DRIFT"):
+            projection("benchmark", batch.frame, window)
+
+    def test_history_stripped_evidence(self):
+        window = Window("2025-07-29", "2025-07-29")
+        event = read("dividends", window).frame
+        x = event.loc[event.code.eq("002594"), ["code", "ex_date", "div_per_share"]]
+        self.assertEqual(len(x), 1)
+        with self.assertRaises(Invalid):
+            projection("dividends", x, window)
+
+    def test_relabelled_history(self):
+        x = read("benchmark", Window("2024-06-03", "2024-06-28")).frame
+        x.attrs["mode"] = "SYNTHETIC"
+        with self.assertRaises(Invalid):
+            projection("benchmark", x, Window(mode="SYNTHETIC"))
+
     def setUp(self):
         guard = patch("socket.socket.connect", side_effect=AssertionError("network"))
         guard.start()

@@ -12,6 +12,7 @@ from datacenter.__main__ import main, synthetic
 from datacenter.archive import Archive, check_bytes, checked_path, decode
 from datacenter.market import calendar, identity_events, industry_members, security_history
 from datacenter.model import COLUMNS, Invalid, Window, band, money, projection, quantity
+from datacenter.replay import synthetic_batch
 
 
 class BoundaryTests(unittest.TestCase):
@@ -140,16 +141,23 @@ class UnitTests(unittest.TestCase):
 
 
 class ContractTests(unittest.TestCase):
+    def project_fixture(self, kind, frame):
+        frame = frame.assign(revision_id="test-version", verified_at=pd.Timestamp("2020-01-01T00:00Z"))
+        if kind == "dividends" and "ex_date" in frame:
+            frame["available_date"] = frame.ex_date
+        with patch("datacenter.replay._fixture", return_value=frame):
+            return projection(kind, synthetic_batch(kind), Window(mode="SYNTHETIC"))
+
     def test_inactive_delisting_without_prices(self):
         row = dict.fromkeys(COLUMNS["bars"].split(), float("nan"))
         row.update(code="600000", date=pd.Timestamp("2024-02-08"),
                    tradable=False, delisted=True, st=False)
-        result = projection("bars", pd.DataFrame([row]), Window())
+        result = self.project_fixture("bars", pd.DataFrame([row]))
         self.assertEqual(len(result), 1)
 
     def check_bad(self, kind, row, code):
         with self.assertRaisesRegex(Invalid, code):
-            projection(kind, pd.DataFrame([row]), Window(mode="SYNTHETIC"))
+            self.project_fixture(kind, pd.DataFrame([dict(pit_risk=False, needs_review=False) | row]))
 
     def test_missing_required_column(self):
         for kind in COLUMNS:
@@ -169,7 +177,7 @@ class ContractTests(unittest.TestCase):
         frame = pd.DataFrame([dict(code="000001", available_date=pd.Timestamp("2021-01-01"),
                                    industry="example")]*2)
         with self.assertRaisesRegex(Invalid, "DUPLICATE"):
-            projection("industries", frame, Window())
+            self.project_fixture("industries", frame.assign(pit_risk=False))
 
     def test_benchmark_nonpositive(self):
         self.check_bad("benchmark", dict(date=pd.Timestamp("2023-01-03"), close=-1), "PRICE")
