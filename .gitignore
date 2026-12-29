@@ -1,0 +1,19 @@
+# 公开清单。原始审计、私有锚点、运行日志和数据均留在本机。
+/*
+!/.gitignore
+!/requirements.lock
+!/datacenter/
+!/tests/
+!/tools/
+datacenter/*
+tests/*
+tools/*
+!datacenter/*.py
+!tests/*.py
+!tools/*.py
+!/docs/
+docs/**
+!docs/SPEC/
+!docs/SPEC/D1.md
+!docs/ACCEPTANCE.md
+!docs/USAGE.md
